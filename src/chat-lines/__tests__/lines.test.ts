@@ -338,19 +338,18 @@ function stubbedTmux(params: { dir: string; socket: string }) {
 }
 
 test(
-  'the Alt+c binding gives the command the pane id and falls back to plain copy mode',
+  'the Alt+c binding enters copy mode at once and gives the command the pane id',
   options,
   async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'shv-copy-'));
     const asked = path.join(dir, 'asked');
-    const fallback = path.join(dir, 'fallback');
     const script = (name: string, body: string) =>
       writeFile(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
-    // The command we are given records its arguments; `tmux` is what the fallback would call.
-    await script('good', `for a in "$@"; do printf '%s\\n' "$a"; done > ${asked}`);
+    // The command we are given records its arguments, then waits so that copy mode is seen to
+    // be on before it is done.
+    await script('good', `for a in "$@"; do printf '%s\\n' "$a"; done > ${asked}; sleep 2`);
     await script('bad', `printf '%s\\n' "$@" > ${asked}; exit 1`);
-    await script('tmux', `printf '%s\\n' "$@" > ${fallback}`);
 
     const run = stubbedTmux({ dir, socket: `shv-copy-${process.pid}` });
     const lines = async (file: string) =>
@@ -360,6 +359,10 @@ test(
       run('-f', '/dev/null', 'new-session', '-d', '-x', '60', '-y', '10', '-s', 's', 'sleep 60');
 
       run('if-shell', '-F', '1', copyBinding(`'${dir}/good' 'a b' "#x" $HOME`));
+
+      // Copy mode is on when the binding returns, while the command is still running.
+      assert.equal(run('display-message', '-p', '#{pane_in_mode}').trim(), '1');
+
       await until(async () => (await lines(asked)).length > 0);
 
       assert.deepEqual(await lines(asked), [
@@ -368,12 +371,13 @@ test(
         '$HOME'.replace('$HOME', process.env.HOME ?? ''),
         '%0',
       ]);
-      assert.deepEqual(await lines(fallback), []);
 
+      // A command that fails leaves the pane in copy mode all the same.
+      run('send-keys', '-X', 'cancel');
+      assert.equal(run('display-message', '-p', '#{pane_in_mode}').trim(), '0');
       run('if-shell', '-F', '1', copyBinding(`'${dir}/bad'`));
-      await until(async () => (await lines(fallback)).length > 0);
 
-      assert.deepEqual(await lines(fallback), ['copy-mode', '-t', '%0']);
+      assert.equal(run('display-message', '-p', '#{pane_in_mode}').trim(), '1');
     } finally {
       run('kill-server');
     }

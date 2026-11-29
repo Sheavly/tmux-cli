@@ -186,13 +186,19 @@ export function rootBindings(params: { bindings: Bindings; commands: KeyCommands
 }
 
 /**
- * What Alt+c runs: the command gets the pane that has the keyboard (tmux expands its id into the
- * shell command) and plain copy mode is the fallback if it fails, so the key never does nothing.
+ * What Alt+c runs: copy mode first, inside tmux, then the command in the background with the pane
+ * that has the keyboard (tmux expands its id into the shell command).
+ *
+ * The command is a process that reads the whole history before it moves the cursor, so it lands
+ * late; entering copy mode up front means a key held down right after Alt+c (Up) already moves
+ * the copy-mode cursor instead of recalling the previous command. It also means the key never
+ * does nothing if the command fails. A failure is not shown: tmux would open a message view over
+ * the copy mode for a non-zero exit, and plain copy mode is a fine result.
  */
 export function copyBinding(command: string): string {
-  const shell = `${command.replaceAll('#', '##')} #{pane_id} || tmux copy-mode -t #{pane_id}`;
+  const shell = `${command.replaceAll('#', '##')} #{pane_id} || true`;
 
-  return `run-shell -b "${shell.replace(/[\\"$]/g, '\\$&')}"`;
+  return `copy-mode ; run-shell -b "${shell.replace(/[\\"$]/g, '\\$&')}"`;
 }
 
 /**
